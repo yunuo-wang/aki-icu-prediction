@@ -18,11 +18,11 @@ We ask whether data from the first 24 hours in the ICU predict new-onset AKI bet
 
 | Part | Folder | Author |
 |---|---|---|
-| Cohort, AKI outcome, snapshot and trajectory features | `1_cohort_features/` | Sihan Jiang |
+| Cohort, AKI outcome, snapshot and trajectory features | `1_cohort/` | Sihan Jiang |
 | Terminology mapping, analytic dataset, Table 1 | `2_terminology_dataset/` | Yunuo Wang |
 | Predictive modeling and evaluation | `3_modeling/` | Luojia Xia |
 
-The parts run in this order. Each part uses the tables made by the part before it.
+The repository currently contains Parts 1 and 2. Run them in order; Part 2 uses the tables created by Part 1.
 
 ## Data access
 
@@ -34,6 +34,18 @@ signed the data use agreement. To run the code, you need access to `physionet-da
 
 Please do not upload patient-level data here, including rows shown in notebook outputs.
 
+## Part 1: Cohort and features
+
+### Files, in run order
+
+| File | What it does |
+|---|---|
+| `01_cohort_outcome.sql` | Builds the eligible cohort, creatinine-based KDIGO outcome and cohort flow counts |
+| `02_features.sql` | Builds admission snapshot and first-24-hour trajectory features, including urine output |
+| `03_integrity_checks.sql` | Checks cohort and feature integrity and prints summary tables |
+
+Run these BigQuery scripts in order. They create tables in `nodal-component-507517-m0.aki_3nf`; edit the project and dataset references in the SQL if you use different names.
+
 ## Part 2: Terminology mapping and analytic dataset
 
 ### Files, in run order
@@ -43,19 +55,20 @@ Please do not upload patient-level data here, including rows shown in notebook o
 | `04_terminology_maps.sql` | Creates the maps: labs to LOINC, ICD codes to Elixhauser groups, drugs to RxNorm and ATC |
 | `05_comorbidity_medication.sql` | Creates comorbidity and medication features for each ICU stay |
 | `06_analytic_dataset.sql` | Joins all features into one row per ICU stay and adds missing-value indicators |
-| `impute_regression.py` | Creates a regression-imputed copy of the dataset, for description only |
 | `07_integrity_checks_yw.sql` | Runs 20 data checks and stops if one fails |
 | `08_table1.sql` | Calculates the summary statistics for Table 1 |
+| `impute_regression.py` | Creates a regression-imputed copy of the dataset, for description only |
 | `build_outputs.py` | Writes Table 1, the feature dictionary and the maps as CSV files |
 
 ### How to run
 
-1. Run Part 1 first. Scripts 05 to 08 need its tables.
+1. Run Part 1 first. Part 2 scripts depend on its cohort and feature tables.
 2. Replace the BigQuery project and dataset names with your own. The scripts read from
    `nodal-component-507517-m0.aki_3nf` (Part 1) and write to `bis-638-507517.aki_3nf_yw_v2` (Part 2).
-3. Run the SQL files in the BigQuery console, in the order above.
-4. Run the two Python scripts at their place in the order. They need the Google Cloud `bq` command line tool
-   (signed in) and Python 3 with `numpy`, `pandas` and `scipy`.
+3. Run Part 2 SQL files in numeric order in the BigQuery console. Run `impute_regression.py` only if you need
+   the descriptive imputed copy; it is not an input to model training. Run `build_outputs.py` to export the CSVs.
+4. The Python scripts need the Google Cloud `bq` command line tool (signed in) and Python 3 with `numpy`, `pandas`
+   and `scipy`.
 
 ### Main methods
 
