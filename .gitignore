@@ -1,0 +1,10 @@
+# Data and query results stay out of GitHub (MIMIC data use agreement)
+*.csv
+*.parquet
+*.pkl
+*.xlsx
+
+__pycache__/
+.ipynb_checkpoints/
+.venv/
+.DS_Store
