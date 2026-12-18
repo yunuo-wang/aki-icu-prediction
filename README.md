@@ -22,7 +22,7 @@ We ask whether data from the first 24 hours in the ICU predict new-onset AKI bet
 | Terminology mapping, analytic dataset, Table 1 | `2_terminology_dataset/` | Yunuo Wang |
 | Predictive modeling and evaluation | `3_modeling/` | Luojia Xia |
 
-The repository currently contains Parts 1 and 2. Run them in order; Part 2 uses the tables created by Part 1.
+Run the parts in order: Part 2 uses the tables created by Part 1, and Part 3 uses the analytic dataset created by Part 2.
 
 ## Data access
 
@@ -84,6 +84,71 @@ Run these BigQuery scripts in order. They create tables in `nodal-component-5075
   so it should not be used to train models.
 - **Table 1:** patients with and without new AKI are compared with standardized mean differences [8].
 
+## Part 3: Predictive modeling and evaluation
+
+### Files
+
+| File | What it does |
+|---|---|
+| `download_data.py` | Downloads `bis-638-507517.aki_3nf_yw_v2.analytic_dataset` from BigQuery to `data/analytic_dataset.parquet` |
+| `aki_modeling.py` | Trains and evaluates all models; writes tables to `results/` and figures to `figures/` |
+| `make_slide_figures.py` | Redraws the main results as simplified slide figures in `figures/slides/` |
+| `requirements.txt` | Python packages for this part |
+| `figures/` | Figures from the final run (ROC and precision-recall curves, calibration curves, SHAP importance) |
+
+### How to run
+
+1. Run Parts 1 and 2 first.
+2. Install the packages: `pip install -r requirements.txt` (Python 3.10 or later; we used 3.13).
+3. Download the dataset: `python download_data.py --project YOUR_GCP_PROJECT_ID`. Use the project you are
+   billed in for BigQuery queries. The first run opens a browser window to sign in to Google.
+4. Optional: copy `feature_dictionary.csv` from Part 2 into `3_modeling/`. If it is there, the feature sets are
+   taken from its `in_snapshot`, `in_trajectory` and `creatinine_trajectory` columns. If not, they are built from
+   column-name rules, which give the same feature counts.
+5. Run `python aki_modeling.py`. It takes a few minutes. Use `--no-shap` to skip SHAP or `--n-boot` to change the
+   number of bootstrap samples (default 2000).
+6. Optional: run `python make_slide_figures.py` to redraw the slide figures.
+
+`data/` and `results/` are not uploaded. `results/oof_predictions.csv` has one row per ICU stay, so it must stay
+local. The other result tables are written again by `aki_modeling.py`.
+
+### Main methods
+
+- **Feature sets:** snapshot (98 features), trajectory (241) and an ablation set, trajectory without the five
+  creatinine trend features (236; first creatinine is kept). All three predict at ICU hour 24.
+- **Models:** L2 logistic regression with linear terms; the same model with cubic B-splines (4 knots at training-fold
+  quantiles) for continuous variables with more than 10 distinct values; and LightGBM with fixed settings
+  (learning rate 0.03, 31 leaves, at least 50 rows per leaf, column and row sampling 0.7 and 0.8) [11, 12].
+- **Preprocessing:** fit inside each training fold only. For logistic regression, numeric values are imputed with the
+  median, clipped at the 0.5th and 99.5th percentiles and standardized; categories are one-hot encoded. Missing-value
+  indicators from Part 2 are kept as features. LightGBM handles missing values natively.
+- **Tuning:** the logistic regression penalty C is chosen by inner 3-fold cross-validation on log loss. LightGBM uses
+  early stopping in an inner 5-fold split. Its scores are then recalibrated (intercept and slope) on the inner
+  out-of-fold predictions, so the test fold is never used.
+- **Validation:** stratified 5-fold cross-validation (seed 42). All models use the same folds, so comparisons are
+  paired. Each patient has one row, so no patient appears in two folds.
+- **Metrics:** AUROC, AUPRC [13], Brier score, calibration intercept and slope, and calibration curves by decile [14].
+  95% confidence intervals and paired differences come from 2000 bootstrap samples stratified by outcome.
+- **Interpretation:** out-of-fold TreeSHAP values from LightGBM [15].
+
+### Main results
+
+39,571 ICU stays, 898 with new AKI (2.3%). Out-of-fold results with 95% confidence intervals:
+
+| Feature set | Spline LR AUROC | LightGBM AUROC | Spline LR AUPRC | LightGBM AUPRC |
+|---|---|---|---|---|
+| Snapshot | 0.728 (0.712–0.744) | 0.738 (0.721–0.755) | 0.074 (0.065–0.087) | 0.080 (0.070–0.094) |
+| Trajectory without creatinine trend | 0.772 (0.756–0.789) | 0.776 (0.760–0.792) | 0.095 (0.084–0.109) | 0.097 (0.086–0.112) |
+| Trajectory | 0.789 (0.773–0.804) | 0.792 (0.777–0.808) | 0.112 (0.099–0.130) | 0.122 (0.107–0.142) |
+
+- The trajectory set beat the snapshot set (LightGBM AUROC +0.053, 95% CI 0.041 to 0.066).
+- Most of the gain did not come from creatinine: without the creatinine trend, AUROC was still 0.037 higher than the
+  snapshot (95% CI 0.026 to 0.048).
+- Spline logistic regression matched LightGBM (AUROC difference 0.003, 95% CI −0.005 to 0.012). Both beat linear
+  logistic regression (0.704 snapshot, 0.741 trajectory).
+- Spline logistic regression was well calibrated (slopes 0.99 to 1.03). LightGBM had slopes of 1.01 to 1.06 after
+  recalibration.
+
 ## References
 
 1. Johnson AEW, et al. MIMIC-IV, a freely accessible electronic health record dataset. Sci Data. 2023;10:1. doi:10.1038/s41597-022-01899-x
@@ -96,3 +161,8 @@ Run these BigQuery scripts in order. They create tables in `nodal-component-5075
 8. Austin PC. An introduction to propensity score methods for reducing the effects of confounding in observational studies. Multivariate Behav Res. 2011;46(3):399-424. doi:10.1080/00273171.2011.568786
 9. Paris N, et al. Transformation and evaluation of the MIMIC database in the OMOP common data model: development and usability study. JMIR Med Inform. 2021;9(12):e30970. doi:10.2196/30970
 10. Johnson AEW, et al. The MIMIC Code Repository: enabling reproducibility in critical care research. J Am Med Inform Assoc. 2018;25(1):32-39. doi:10.1093/jamia/ocx084
+11. Ke G, et al. LightGBM: a highly efficient gradient boosting decision tree. Adv Neural Inf Process Syst. 2017;30:3146-3154.
+12. Pedregosa F, et al. Scikit-learn: machine learning in Python. J Mach Learn Res. 2011;12:2825-2830.
+13. Saito T, Rehmsmeier M. The precision-recall plot is more informative than the ROC plot when evaluating binary classifiers on imbalanced datasets. PLoS One. 2015;10(3):e0118432. doi:10.1371/journal.pone.0118432
+14. Van Calster B, et al. Calibration: the Achilles heel of predictive analytics. BMC Med. 2019;17:230. doi:10.1186/s12916-019-1466-7
+15. Lundberg SM, et al. From local explanations to global understanding with explainable AI for trees. Nat Mach Intell. 2020;2(1):56-67. doi:10.1038/s42256-019-0138-9
